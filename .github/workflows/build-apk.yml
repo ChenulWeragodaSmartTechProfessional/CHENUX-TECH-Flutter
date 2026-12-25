@@ -1,0 +1,34 @@
+name: Build CHENUX TECH APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        working-directory: chenux_flutter
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: chenux_flutter
+        run: flutter analyze
+
+      - name: Build APK
+        working-directory: chenux_flutter
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHENUX-TECH-APK
+          path: chenux_flutter/build/app/outputs/flutter-apk/app-release.apk

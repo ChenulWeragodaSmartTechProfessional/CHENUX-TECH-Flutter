@@ -1,0 +1,610 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email == 'chenuxtech@gmail.com' &&
+          request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.preferredLanguage in ['en', 'si'] &&
+        data.darkTheme is bool &&
+        data.notificationsEnabled is bool &&
+        data.totalScore is int && data.totalScore >= 0 && data.totalScore <= 100000 &&
+        data.completedLessonsCount is int && data.completedLessonsCount >= 0 && data.completedLessonsCount <= 500 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBookmark(data, userId) {
+      return data.userId == userId &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 120 &&
+        data.targetType in ['article', 'lesson', 'video', 'pulse_story'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.subtitle is string && data.subtitle.size() <= 200 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLessonProgress(data, userId) {
+      return data.userId == userId &&
+        data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 60 &&
+        data.completed is bool &&
+        data.quizScore is int && data.quizScore >= 0 && data.quizScore <= 100 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatThread(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.language in ['en', 'si'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId == userId &&
+        data.senderRole in ['user', 'model'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 12000 &&
+        data.modelLabel is string && data.modelLabel.size() <= 60 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidArticle(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 10000 &&
+        data.category in ['AI', 'Smartphones', 'Computers', 'Software', 'Space', 'Science', 'Technology', 'Gaming'] &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.readTimeMinutes is int && data.readTimeMinutes >= 1 && data.readTimeMinutes <= 60 &&
+        data.featured is bool &&
+        data.published is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVideoItem(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.youtubeId is string && data.youtubeId.size() >= 5 && data.youtubeId.size() <= 32 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.shortVideo is bool &&
+        data.durationLabel is string && data.durationLabel.size() <= 20 &&
+        data.viewsLabel is string && data.viewsLabel.size() <= 30 &&
+        data.published is bool &&
+        (!('featuredVideo' in data) || data.featuredVideo is bool) &&
+        (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000)) &&
+        (!('allowEmbed' in data) || data.allowEmbed is bool) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCompetition(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1200 &&
+        data.prize is string && data.prize.size() >= 1 && data.prize.size() <= 150 &&
+        data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 3 &&
+        data.durationSeconds is int && data.durationSeconds >= 60 && data.durationSeconds <= 3600 &&
+        data.startsAtLabel is string && data.startsAtLabel.size() >= 1 && data.startsAtLabel.size() <= 60 &&
+        data.status in ['upcoming', 'live', 'completed'] &&
+        data.winnerName is string && data.winnerName.size() <= 80 &&
+        data.published is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCompetitionEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.competitionId is string && data.competitionId.size() >= 1 && data.competitionId.size() <= 120 &&
+        data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 3 &&
+        data.score is int && data.score >= 0 && data.score <= 1000 &&
+        data.timeTakenSeconds is int && data.timeTakenSeconds >= 0 && data.timeTakenSeconds <= 3600 &&
+        data.leaveEventsCount is int && data.leaveEventsCount >= 0 && data.leaveEventsCount <= 100 &&
+        data.reviewStatus in ['clean', 'flagged', 'approved', 'disqualified'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAppConfig(data) {
+      return data.aiEnabled is bool &&
+        data.aiModel is string && data.aiModel.size() >= 1 && data.aiModel.size() <= 80 &&
+        data.dailyAiLimit is int && data.dailyAiLimit >= 1 && data.dailyAiLimit <= 10000 &&
+        data.competitionsEnabled is bool &&
+        data.demoBannerVisible is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.published is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isHttpsUrl(url) {
+      return url is string && url.size() >= 10 && url.size() <= 600 && url.matches('^https://.*');
+    }
+
+    function isValidPulseCategory(cat) {
+      return cat in [
+        'Artificial Intelligence',
+        'Smartphones',
+        'Computers and Hardware',
+        'Space and Astronomy',
+        'Gaming',
+        'Software',
+        'Cybersecurity',
+        'Web Development',
+        'Scientific Discoveries',
+        'International Technology Events',
+        'Developer Tools'
+      ];
+    }
+
+    function isValidPulsePreferences(data, userId) {
+      return data.userId == userId &&
+        data.permissionGranted is bool &&
+        data.enabled is bool &&
+        data.breakingNews is bool &&
+        data.dailyDigest is bool &&
+        data.aiUpdates is bool &&
+        data.productLaunches is bool &&
+        data.eventReminders is bool &&
+        data.preferredCategories is list && data.preferredCategories.size() <= 15 &&
+        data.preferredLanguage in ['en', 'si'] &&
+        data.frequency in ['realtime', 'every_4h', 'daily', 'important_only'] &&
+        data.quietHoursEnabled is bool &&
+        data.quietHoursStart is int && data.quietHoursStart >= 0 && data.quietHoursStart <= 23 &&
+        data.quietHoursEnd is int && data.quietHoursEnd >= 0 && data.quietHoursEnd <= 23 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPulseDevice(data, userId) {
+      return data.userId == userId &&
+        data.fcmToken is string && data.fcmToken.size() >= 10 && data.fcmToken.size() <= 512 &&
+        data.platform in ['android', 'ios', 'web'] &&
+        data.notificationsEnabled is bool &&
+        data.preferredLanguage in ['en', 'si'] &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPulseStory(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 220 &&
+        data.summaryEn is string && data.summaryEn.size() <= 1200 &&
+        data.summarySi is string && data.summarySi.size() <= 1600 &&
+        data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 80 &&
+        isHttpsUrl(data.sourceUrl) &&
+        data.imageUrl is string && (data.imageUrl == '' || isHttpsUrl(data.imageUrl)) &&
+        isValidPulseCategory(data.category) &&
+        data.storyType in ['news', 'release', 'event', 'discovery'] &&
+        data.breaking is bool &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.publishedDateLabel is string && data.publishedDateLabel.size() <= 60 &&
+        data.eventDateLabel is string && data.eventDateLabel.size() <= 60 &&
+        data.dedupeHash is string && data.dedupeHash.size() >= 8 && data.dedupeHash.size() <= 128 &&
+        data.publishedAt is timestamp &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPulseSource(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isHttpsUrl(data.feedUrl) &&
+        isValidPulseCategory(data.category) &&
+        data.enabled is bool &&
+        data.official is bool &&
+        data.lastFetchStatus in ['idle', 'ok', 'error'] &&
+        data.consecutiveFailures is int && data.consecutiveFailures >= 0 && data.consecutiveFailures <= 1000 &&
+        data.lastFetchedLabel is string && data.lastFetchedLabel.size() <= 80 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPulseDigest(data) {
+      return data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+        data.headlineEn is string && data.headlineEn.size() >= 1 && data.headlineEn.size() <= 200 &&
+        data.headlineSi is string && data.headlineSi.size() <= 240 &&
+        data.summaryEn is string && data.summaryEn.size() <= 3000 &&
+        data.summarySi is string && data.summarySi.size() <= 4000 &&
+        data.topStoryIds is list && data.topStoryIds.size() <= 10 &&
+        data.productReleaseIds is list && data.productReleaseIds.size() <= 20 &&
+        data.upcomingEventIds is list && data.upcomingEventIds.size() <= 20 &&
+        data.aiUpdateIds is list && data.aiUpdateIds.size() <= 20 &&
+        data.discoveryIds is list && data.discoveryIds.size() <= 20 &&
+        data.published is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidScheduledPulseNotification(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.notificationType in ['breaking', 'digest', 'event', 'announcement'] &&
+        data.targetLanguage in ['all', 'en', 'si'] &&
+        data.storyId is string && data.storyId.size() <= 120 &&
+        data.status in ['scheduled', 'sent', 'cancelled', 'failed'] &&
+        data.scheduledForLabel is string && data.scheduledForLabel.size() >= 1 && data.scheduledForLabel.size() <= 80 &&
+        data.scheduledForEpochMs is int && data.scheduledForEpochMs >= 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPulseConfig(data) {
+      return data.autoCollectEnabled is bool &&
+        data.collectIntervalHours is int && data.collectIntervalHours >= 1 && data.collectIntervalHours <= 24 &&
+        data.autoApproveStories is bool &&
+        data.maxNotificationsPerDay is int && data.maxNotificationsPerDay >= 1 && data.maxNotificationsPerDay <= 20 &&
+        data.enabledCategories is list && data.enabledCategories.size() <= 15 &&
+        data.digestHourUtc is int && data.digestHourUtc >= 0 && data.digestHourUtc <= 23 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPulseStats(data) {
+      return data.pendingStories is int && data.pendingStories >= 0 &&
+        data.approvedStories is int && data.approvedStories >= 0 &&
+        data.rejectedStories is int && data.rejectedStories >= 0 &&
+        data.activeSources is int && data.activeSources >= 0 &&
+        data.disabledSources is int && data.disabledSources >= 0 &&
+        data.notificationsSent is int && data.notificationsSent >= 0 &&
+        data.scheduledNotifications is int && data.scheduledNotifications >= 0 &&
+        data.subscribersCount is int && data.subscribersCount >= 0 &&
+        data.lastCollectedLabel is string && data.lastCollectedLabel.size() <= 80 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'displayName', 'preferredLanguage', 'darkTheme', 'notificationsEnabled', 'totalScore', 'completedLessonsCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'preferredLanguage', 'darkTheme', 'notificationsEnabled', 'totalScore', 'completedLessonsCount', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().userId == existing().userId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'preferredLanguage', 'darkTheme', 'notificationsEnabled', 'totalScore', 'completedLessonsCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isOwner(userId) && isValidId(bookmarkId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(bookmarkId) &&
+          incoming().keys().hasAll(['userId', 'targetId', 'targetType', 'title', 'subtitle', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'targetId', 'targetType', 'title', 'subtitle', 'createdAt']) &&
+          isValidBookmark(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(bookmarkId);
+      }
+
+      match /progress/{lessonId} {
+        allow get: if isOwner(userId) && isValidId(lessonId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(lessonId) &&
+          incoming().keys().hasAll(['userId', 'categoryId', 'completed', 'quizScore', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'categoryId', 'completed', 'quizScore', 'updatedAt']) &&
+          isValidLessonProgress(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(lessonId) &&
+          isValidLessonProgress(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().categoryId == existing().categoryId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'quizScore', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(lessonId);
+      }
+
+      match /notification_prefs/{prefId} {
+        allow get: if isOwner(userId) && isValidId(prefId) && prefId == 'settings';
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(prefId) && prefId == 'settings' &&
+          incoming().keys().hasAll(['userId', 'permissionGranted', 'enabled', 'breakingNews', 'dailyDigest', 'aiUpdates', 'productLaunches', 'eventReminders', 'preferredCategories', 'preferredLanguage', 'frequency', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'permissionGranted', 'enabled', 'breakingNews', 'dailyDigest', 'aiUpdates', 'productLaunches', 'eventReminders', 'preferredCategories', 'preferredLanguage', 'frequency', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'updatedAt']) &&
+          isValidPulsePreferences(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(prefId) && prefId == 'settings' &&
+          isValidPulsePreferences(incoming(), userId) &&
+          incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && isValidId(prefId);
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(deviceId) &&
+          incoming().keys().hasAll(['userId', 'fcmToken', 'platform', 'notificationsEnabled', 'preferredLanguage', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'fcmToken', 'platform', 'notificationsEnabled', 'preferredLanguage', 'updatedAt']) &&
+          isValidPulseDevice(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(deviceId) &&
+          isValidPulseDevice(incoming(), userId) &&
+          incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      match /chats/{chatId} {
+        allow get: if isOwner(userId) && isValidId(chatId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(chatId) &&
+          incoming().keys().hasAll(['userId', 'title', 'language', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'language', 'createdAt', 'updatedAt']) &&
+          isValidChatThread(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(chatId) &&
+          isValidChatThread(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'language', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(chatId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(chatId) && isValidId(messageId);
+          allow list: if isOwner(userId);
+          allow create: if isOwner(userId) &&
+            isValidId(chatId) && isValidId(messageId) &&
+            incoming().keys().hasAll(['userId', 'senderRole', 'text', 'modelLabel', 'createdAt']) &&
+            incoming().keys().hasOnly(['userId', 'senderRole', 'text', 'modelLabel', 'createdAt']) &&
+            isValidChatMessage(incoming(), userId);
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(chatId) && isValidId(messageId);
+        }
+      }
+    }
+
+    match /articles/{articleId} {
+      allow get: if isSignedIn() && isValidId(articleId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(articleId) &&
+        incoming().keys().hasAll(['title', 'summary', 'content', 'category', 'authorName', 'readTimeMinutes', 'featured', 'published', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'summary', 'content', 'category', 'authorName', 'readTimeMinutes', 'featured', 'published', 'createdAt', 'updatedAt']) &&
+        isValidArticle(incoming());
+      allow update: if isAdmin() &&
+        isValidId(articleId) &&
+        isValidArticle(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'content', 'category', 'authorName', 'readTimeMinutes', 'featured', 'published', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(articleId);
+    }
+
+    match /videos/{videoId} {
+      allow get: if isSignedIn() && isValidId(videoId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(videoId) &&
+        incoming().keys().hasAll(['title', 'youtubeId', 'category', 'shortVideo', 'durationLabel', 'viewsLabel', 'published', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'youtubeId', 'category', 'shortVideo', 'durationLabel', 'viewsLabel', 'published', 'featuredVideo', 'sortOrder', 'allowEmbed', 'createdAt', 'updatedAt']) &&
+        isValidVideoItem(incoming());
+      allow update: if isAdmin() &&
+        isValidId(videoId) &&
+        isValidVideoItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'youtubeId', 'category', 'shortVideo', 'durationLabel', 'viewsLabel', 'published', 'featuredVideo', 'sortOrder', 'allowEmbed', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+
+    match /competitions/{competitionId} {
+      allow get: if isSignedIn() && isValidId(competitionId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(competitionId) &&
+        incoming().keys().hasAll(['title', 'description', 'prize', 'roundNumber', 'durationSeconds', 'startsAtLabel', 'status', 'winnerName', 'published', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'description', 'prize', 'roundNumber', 'durationSeconds', 'startsAtLabel', 'status', 'winnerName', 'published', 'createdAt', 'updatedAt']) &&
+        isValidCompetition(incoming());
+      allow update: if isAdmin() &&
+        isValidId(competitionId) &&
+        isValidCompetition(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'prize', 'roundNumber', 'durationSeconds', 'startsAtLabel', 'status', 'winnerName', 'published', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(competitionId);
+    }
+
+    match /competition_entries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (
+        existing().userId == request.auth.uid ||
+        existing().reviewStatus == 'clean' ||
+        existing().reviewStatus == 'approved' ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        existing().reviewStatus == 'clean' ||
+        existing().reviewStatus == 'approved' ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(entryId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().reviewStatus == 'clean' &&
+        incoming().leaveEventsCount == 0 &&
+        incoming().keys().hasAll(['userId', 'displayName', 'competitionId', 'roundNumber', 'score', 'timeTakenSeconds', 'leaveEventsCount', 'reviewStatus', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'competitionId', 'roundNumber', 'score', 'timeTakenSeconds', 'leaveEventsCount', 'reviewStatus', 'createdAt', 'updatedAt']) &&
+        isValidCompetitionEntry(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(entryId) &&
+        isValidCompetitionEntry(incoming()) && (
+          isAdmin() || (
+            existing().userId == request.auth.uid &&
+            existing().reviewStatus != 'disqualified' &&
+            incoming().userId == existing().userId &&
+            incoming().competitionId == existing().competitionId &&
+            incoming().roundNumber == existing().roundNumber &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().leaveEventsCount >= existing().leaveEventsCount &&
+            (
+              (incoming().reviewStatus == existing().reviewStatus &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'score', 'timeTakenSeconds', 'leaveEventsCount', 'updatedAt'])) ||
+              (incoming().reviewStatus == 'flagged' && incoming().leaveEventsCount > existing().leaveEventsCount &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'score', 'timeTakenSeconds', 'leaveEventsCount', 'reviewStatus', 'updatedAt']))
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId) && (configId == 'global' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(configId) &&
+        incoming().keys().hasAll(['aiEnabled', 'aiModel', 'dailyAiLimit', 'competitionsEnabled', 'demoBannerVisible', 'updatedAt']) &&
+        incoming().keys().hasOnly(['aiEnabled', 'aiModel', 'dailyAiLimit', 'competitionsEnabled', 'demoBannerVisible', 'updatedAt']) &&
+        isValidAppConfig(incoming());
+      allow update: if isAdmin() &&
+        isValidId(configId) &&
+        isValidAppConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['aiEnabled', 'aiModel', 'dailyAiLimit', 'competitionsEnabled', 'demoBannerVisible', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(notificationId) &&
+        incoming().keys().hasAll(['title', 'message', 'published', 'createdAt']) &&
+        incoming().keys().hasOnly(['title', 'message', 'published', 'createdAt']) &&
+        isValidNotification(incoming());
+      allow update: if isAdmin() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'published']);
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // --- CHENUX TECH Pulse Collections ---
+    match /pulse_stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId) && (existing().status == 'approved' || isAdmin());
+      allow list: if isSignedIn() && (existing().status == 'approved' || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(storyId) &&
+        incoming().keys().hasAll(['title', 'summaryEn', 'summarySi', 'sourceName', 'sourceUrl', 'imageUrl', 'category', 'storyType', 'breaking', 'status', 'publishedDateLabel', 'eventDateLabel', 'dedupeHash', 'publishedAt', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'summaryEn', 'summarySi', 'sourceName', 'sourceUrl', 'imageUrl', 'category', 'storyType', 'breaking', 'status', 'publishedDateLabel', 'eventDateLabel', 'dedupeHash', 'publishedAt', 'createdAt', 'updatedAt']) &&
+        isValidPulseStory(incoming());
+      allow update: if isAdmin() &&
+        isValidId(storyId) &&
+        isValidPulseStory(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summaryEn', 'summarySi', 'sourceName', 'sourceUrl', 'imageUrl', 'category', 'storyType', 'breaking', 'status', 'publishedDateLabel', 'eventDateLabel', 'publishedAt', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(storyId);
+    }
+
+    match /pulse_sources/{sourceId} {
+      allow get: if isSignedIn() && isValidId(sourceId) && (existing().enabled == true || isAdmin());
+      allow list: if isSignedIn() && (existing().enabled == true || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(sourceId) &&
+        incoming().keys().hasAll(['name', 'feedUrl', 'category', 'enabled', 'official', 'lastFetchStatus', 'consecutiveFailures', 'lastFetchedLabel', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'feedUrl', 'category', 'enabled', 'official', 'lastFetchStatus', 'consecutiveFailures', 'lastFetchedLabel', 'updatedAt']) &&
+        isValidPulseSource(incoming());
+      allow update: if isAdmin() &&
+        isValidId(sourceId) &&
+        isValidPulseSource(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'feedUrl', 'category', 'enabled', 'official', 'lastFetchStatus', 'consecutiveFailures', 'lastFetchedLabel', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(sourceId);
+    }
+
+    match /pulse_digests/{digestId} {
+      allow get: if isSignedIn() && isValidId(digestId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (existing().published == true || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(digestId) &&
+        incoming().keys().hasAll(['dateLabel', 'headlineEn', 'headlineSi', 'summaryEn', 'summarySi', 'topStoryIds', 'productReleaseIds', 'upcomingEventIds', 'aiUpdateIds', 'discoveryIds', 'published', 'createdAt']) &&
+        incoming().keys().hasOnly(['dateLabel', 'headlineEn', 'headlineSi', 'summaryEn', 'summarySi', 'topStoryIds', 'productReleaseIds', 'upcomingEventIds', 'aiUpdateIds', 'discoveryIds', 'published', 'createdAt']) &&
+        isValidPulseDigest(incoming());
+      allow update: if isAdmin() &&
+        isValidId(digestId) &&
+        isValidPulseDigest(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(digestId);
+    }
+
+    match /pulse_scheduled_notifications/{notifId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(notifId) &&
+        incoming().keys().hasAll(['title', 'message', 'category', 'notificationType', 'targetLanguage', 'storyId', 'status', 'scheduledForLabel', 'scheduledForEpochMs', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'message', 'category', 'notificationType', 'targetLanguage', 'storyId', 'status', 'scheduledForLabel', 'scheduledForEpochMs', 'createdAt', 'updatedAt']) &&
+        isValidScheduledPulseNotification(incoming());
+      allow update: if isAdmin() &&
+        isValidId(notifId) &&
+        isValidScheduledPulseNotification(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    match /pulse_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId) && (configId == 'global' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(configId) &&
+        incoming().keys().hasAll(['autoCollectEnabled', 'collectIntervalHours', 'autoApproveStories', 'maxNotificationsPerDay', 'enabledCategories', 'digestHourUtc', 'updatedAt']) &&
+        incoming().keys().hasOnly(['autoCollectEnabled', 'collectIntervalHours', 'autoApproveStories', 'maxNotificationsPerDay', 'enabledCategories', 'digestHourUtc', 'updatedAt']) &&
+        isValidPulseConfig(incoming());
+      allow update: if isAdmin() &&
+        isValidId(configId) &&
+        isValidPulseConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['autoCollectEnabled', 'collectIntervalHours', 'autoApproveStories', 'maxNotificationsPerDay', 'enabledCategories', 'digestHourUtc', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /pulse_stats/{statId} {
+      allow get: if isAdmin() && isValidId(statId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(statId) && isValidPulseStats(incoming());
+      allow delete: if false;
+    }
+  }
+}

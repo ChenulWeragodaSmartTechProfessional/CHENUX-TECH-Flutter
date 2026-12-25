@@ -1,0 +1,14 @@
+{
+  "name": "chenux-pulse-free-runner",
+  "description": "Free-tier (GitHub Actions + Firebase Spark) collector for CHENUX TECH Pulse",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "fast-xml-parser": "^4.5.0",
+    "firebase-admin": "^13.0.0"
+  }
+}

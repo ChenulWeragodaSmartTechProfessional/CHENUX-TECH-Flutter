@@ -1,0 +1,32 @@
+name: CHENUX TECH Pulse Manual Sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync-pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install collector dependencies
+        working-directory: scripts
+        run: npm install --no-audit --no-fund
+
+      - name: Collect verified RSS feeds & dispatch free FCM alerts
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FIRESTORE_DATABASE_ID: ai-studio-android-chenuxte-776d1cd5-9a8f-4a2d-acf1-aede5845d0d1
+        run: node pulse-collector.mjs

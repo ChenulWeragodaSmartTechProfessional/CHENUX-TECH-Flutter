@@ -1,0 +1,116 @@
+name: CHENUX TECH release builds
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure Firebase Android app
+        id: firebase
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No Android Firebase config secret was supplied; the artifact will build without Firebase runtime configuration."
+            exit 0
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > chenux_flutter/android/app/google-services.json
+          jq -e '[.client[].client_info.android_client_info.package_name] | index("com.aistudio.chenuxtech.qvxkmp") != null' chenux_flutter/android/app/google-services.json >/dev/null
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+        working-directory: chenux_flutter
+
+      - name: Analyze and test
+        run: |
+          flutter analyze --no-pub
+          flutter test
+        working-directory: chenux_flutter
+
+      - name: Build release APK
+        run: flutter build apk --release --no-pub
+        working-directory: chenux_flutter
+
+      - name: Build release AAB
+        run: flutter build appbundle --release --no-pub
+        working-directory: chenux_flutter
+
+      - name: Upload Android release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chenux-android-release-${{ steps.firebase.outputs.configured }}
+          if-no-files-found: error
+          path: |
+            chenux_flutter/build/app/outputs/flutter-apk/app-release.apk
+            chenux_flutter/build/app/outputs/bundle/release/app-release.aab
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure Firebase iOS app
+        id: firebase
+        env:
+          GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+        run: |
+          if [ -z "${GOOGLE_SERVICE_INFO_PLIST_BASE64:-}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No iOS Firebase config secret was supplied; the artifact will build without Firebase runtime configuration."
+            exit 0
+          fi
+          printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > chenux_flutter/ios/Runner/GoogleService-Info.plist
+          plutil -lint chenux_flutter/ios/Runner/GoogleService-Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :BUNDLE_ID' chenux_flutter/ios/Runner/GoogleService-Info.plist | grep -Fxq 'com.aistudio.chenuxtech.qvxkmp'
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+        working-directory: chenux_flutter
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign --no-pub
+        working-directory: chenux_flutter
+
+      - name: Package unsigned iOS app
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app chenux-ios-unsigned.app.zip
+        working-directory: chenux_flutter
+
+      - name: Upload unsigned iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chenux-ios-unsigned-${{ steps.firebase.outputs.configured }}
+          if-no-files-found: error
+          path: chenux_flutter/chenux-ios-unsigned.app.zip
