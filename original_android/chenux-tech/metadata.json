@@ -1,0 +1,6 @@
+{
+  "name": "CHENUX TECH",
+  "description": "Your Ultimate Technology Hub — futuristic learning hub, CHENUX AI assistant, developer tools, tech news, videos, and coding competitions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

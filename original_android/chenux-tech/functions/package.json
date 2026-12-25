@@ -1,0 +1,25 @@
+{
+  "name": "chenux-tech-pulse-functions",
+  "description": "Firebase Cloud Functions v2 backend for CHENUX TECH Pulse automated news collection, daily digests, and FCM notifications.",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions"
+  },
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/index.js",
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "fast-xml-parser": "^4.5.0",
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.0"
+  },
+  "private": true
+}
