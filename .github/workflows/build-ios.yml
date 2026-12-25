@@ -1,0 +1,29 @@
+name: Build iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install dependencies
+        working-directory: chenux_flutter
+        run: flutter pub get
+
+      - name: Build iOS
+        working-directory: chenux_flutter
+        run: flutter build ios --release --no-codesign
+
+      - name: Upload iOS build
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHENUX-TECH-iOS
+          path: chenux_flutter/build/ios/iphoneos/Runner.app
